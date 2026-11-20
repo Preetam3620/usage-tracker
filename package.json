@@ -1,0 +1,11 @@
+{
+  "name": "ai-usage-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "bin": { "usage-tracker": "./cli.js" },
+  "scripts": { "start": "node cli.js", "test": "node --test",
+    "gui": "node gui.js",
+    "build": "node build.mjs" },
+  "engines": { "node": ">=22" }
+}

@@ -1,0 +1,5 @@
+.usage-tracker/
+node_modules/
+*.log
+gui-profile*/
+dist/
