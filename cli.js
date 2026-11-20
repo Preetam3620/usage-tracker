@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, writeFile, mkdir, unlink, link } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, unlink, link, utimes } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Collector } from './providers.js';
 import { render } from './display.js';
-import { resolveStateDir, intervalValue, alive, saveJson } from './state.js';
+import { resolveStateDir, intervalValue, saveJson, runningWorker, HEARTBEAT_MS } from './state.js';
 
 const script = fileURLToPath(import.meta.url);
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -20,7 +20,7 @@ const stateDir = resolveStateDir(values['state-dir']);
 const path = name => join(stateDir, name);
 const readJson = async name => { try { return JSON.parse(await readFile(path(name), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
 const save = (name, data) => saveJson(stateDir, name, data);
-async function running() { const lock = await readJson('worker.json'); return lock && alive(lock.pid) ? lock : null; }
+const running = () => runningWorker(stateDir);
 const help = `Usage: node cli.js [command] [options]
 
 Commands:
@@ -87,14 +87,22 @@ async function main() {
   const background = command === '_worker';
   let token;
   if (background) {
-    if (await running()) throw new Error('Background collector already running.');
-    await unlink(path('worker.json')).catch(e => { if (e.code !== 'ENOENT') throw e; });
     token = randomUUID();
     // Write the lock in full under a temp name, then hard-link it into place: readers never see an empty
-    // worker.json, and link() still fails with EEXIST if another worker claimed it first (like 'wx').
+    // worker.json, and link() fails with EEXIST while another worker holds it (like 'wx').
     const temp = path(`worker.json.${token}.tmp`);
     await writeFile(temp, JSON.stringify({ pid: process.pid, token, interval, startedAt: new Date().toISOString() }), { mode: 0o600 });
-    try { await link(temp, path('worker.json')); } finally { await unlink(temp).catch(() => {}); }
+    try {
+      for (let attempt = 0; ; attempt++) {
+        try { await link(temp, path('worker.json')); break; } catch (e) {
+          if (e.code !== 'EEXIST') throw e;
+          if (attempt || await running()) throw new Error('Background collector already running.');
+          // A dead or stale lock: replace it. If two workers race here, the one whose lock gets replaced
+          // notices on its next heartbeat and exits, so only one keeps running.
+          await unlink(path('worker.json')).catch(e => { if (e.code !== 'ENOENT') throw e; });
+        }
+      }
+    } finally { await unlink(temp).catch(() => {}); }
     process.send?.({ ready: true });
   }
   const collector = new Collector();
@@ -104,6 +112,14 @@ async function main() {
   const control = background ? setInterval(async () => {
     try { if ((await readJson('stop.json'))?.token === token) stop(); } catch { /* Retry atomic-file reads on next tick. */ }
   }, 250) : null;
+  // Heartbeat: keeps the lock fresh for runningWorker(), and exits if another worker has taken the lock over.
+  const heartbeat = background ? setInterval(async () => {
+    try {
+      if ((await readJson('worker.json'))?.token !== token) { stop(); return; }
+      const now = new Date();
+      await utimes(path('worker.json'), now, now);
+    } catch { /* Retry on the next beat. */ }
+  }, HEARTBEAT_MS) : null;
   const tty = !background && command === 'watch' && process.stdout.isTTY;
   if (tty) process.stdout.write('\x1b[?1049h\x1b[?25l');
   try {
@@ -114,7 +130,8 @@ async function main() {
       if (worker) snapshot = await readJson('snapshot.json');
       else snapshot = await collector.poll();
       if (stopped) break;
-      if (background) await save('snapshot.json', { ...snapshot, interval });
+      // A failed write (e.g. a reader or antivirus briefly holding snapshot.json on Windows) is retried next cycle.
+      if (background) await save('snapshot.json', { ...snapshot, interval }).catch(() => {});
       else {
         const output = values.json ? JSON.stringify(snapshot, null, 2) : snapshot ? render(snapshot, worker?.interval || interval, !!worker) : 'Waiting for first background snapshot...';
         if (tty) process.stdout.write('\x1b[H\x1b[2J');
@@ -125,12 +142,12 @@ async function main() {
       while (!stopped && Date.now() < deadline) await sleep(Math.min(250, deadline - Date.now()));
     } while (!stopped);
   } finally {
-    clearInterval(control); collector.close();
+    clearInterval(control); clearInterval(heartbeat); collector.close();
     if (tty) process.stdout.write('\x1b[?25h\x1b[?1049l');
     if (background && (await readJson('worker.json'))?.token === token) await unlink(path('worker.json'));
   }
 }
 main().catch(error => {
-  if (process.send) process.send({ error: error.message });
+  if (process.connected) process.send({ error: error.message }); // the worker's parent disconnects after "ready"
   console.error(`Error: ${error.message}`); process.exitCode = 1;
 });

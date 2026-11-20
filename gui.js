@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Collector } from './providers.js';
-import { resolveStateDir, intervalValue, alive, saveJson } from './state.js';
+import { resolveStateDir, intervalValue, alive, saveJson, runningWorker } from './state.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -76,8 +76,8 @@ export async function startGui({ stateDir, pageFile = join(here, 'gui', 'index.h
 
   const poll = async () => {
     // Like `watch`: if a background collector is running, read its snapshot instead of duplicating provider requests.
-    const lock = readJsonSync(join(stateDir, 'worker.json'));
-    if (lock && alive(lock.pid)) {
+    const lock = await runningWorker(stateDir);
+    if (lock) {
       state.background = true; state.interval = lock.interval || interval;
       state.snapshot = readJsonSync(join(stateDir, 'snapshot.json'));
     } else {

@@ -27,6 +27,7 @@ export class CodexProvider {
   }
   rpc(method, params) {
     return new Promise((resolve, reject) => {
+      if (!this.child) { reject(new Error('Codex app server disconnected.')); return; } // exited after the handshake
       const id = ++this.id;
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('Codex usage request timed out.')); }, 15000);
       this.pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
@@ -106,20 +107,26 @@ export function normalizeClaudeUsageText(text, now = new Date()) {
 }
 
 const execFileAsync = promisify(execFile);
+// Kills a process and all its descendants on Windows, where killing cmd.exe would orphan the node.exe it started.
+const killTree = pid => execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+const CLAUDE_TIMEOUT_MS = 15000;
 export class ClaudeProvider {
-  constructor(run = execFileAsync) { this.run = run; }
+  constructor(run = execFileAsync, kill = killTree) { this.run = run; this.kill = kill; }
   async read() {
     // npm installs `claude` as a .cmd shim on Windows, which only runs through a shell; arguments are constant.
     const bin = process.env.CLAUDE_BIN || 'claude';
     const windows = process.platform === 'win32';
-    const options = { timeout: 15000, windowsHide: true, maxBuffer: 1 << 20 };
+    const options = { windowsHide: true, maxBuffer: 1 << 20 };
+    // A single command string avoids Node's deprecation warning for shell + args array. On Windows the timeout
+    // kills the whole tree itself, since execFile's own timeout would only end the cmd.exe wrapper.
+    const pending = windows ? this.run(`"${bin}" -p /usage`, [], { ...options, shell: true }) : this.run(bin, ['-p', '/usage'], { ...options, timeout: CLAUDE_TIMEOUT_MS });
+    const timer = windows && setTimeout(() => { const pid = pending.child?.pid; if (pid) this.kill(pid); }, CLAUDE_TIMEOUT_MS);
     let output;
     try {
-      // A single command string avoids Node's deprecation warning for shell + args array.
-      ({ stdout: output } = windows ? await this.run(`"${bin}" -p /usage`, [], { ...options, shell: true }) : await this.run(bin, ['-p', '/usage'], options));
+      ({ stdout: output } = await pending);
     } catch (error) {
       throw new Error(error.code === 'ENOENT' ? 'Claude CLI not found. Install Claude Code or set CLAUDE_BIN.' : 'Claude /usage command failed. Check that claude is signed in.');
-    }
+    } finally { clearTimeout(timer); }
     return normalizeClaudeUsageText(String(output));
   }
   close() {}

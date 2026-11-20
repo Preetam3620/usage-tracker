@@ -85,3 +85,16 @@ test('display labels stale data and missing windows explicitly', () => {
   const text = render({ providers: { codex: { ...normalizeCodex(codex), updatedAt: new Date().toISOString(), error: 'offline' } } }, 10);
   for (const value of ['CODEX', 'CLAUDE', '5-hour limit', 'Weekly limit', '35.0% used', '65.0% remaining', 'STALE', 'Not reported', 'offline']) assert.ok(text.includes(value), value);
 });
+test('Codex reports a disconnect, not a TypeError, when the app server is gone', async () => {
+  await assert.rejects(new CodexProvider().rpc('account/rateLimits/read'), /disconnected/);
+});
+test('Claude timeout on Windows kills the whole process tree', { skip: process.platform !== 'win32' && 'Windows-only path' }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let fail, killed;
+  const pending = Object.assign(new Promise((_, reject) => { fail = reject; }), { child: { pid: 4321 } });
+  const provider = new ClaudeProvider(() => pending, pid => { killed = pid; fail(Object.assign(new Error('killed'), { code: 1 })); });
+  const read = provider.read();
+  t.mock.timers.tick(15000);
+  await assert.rejects(read, /failed/);
+  assert.equal(killed, 4321);
+});

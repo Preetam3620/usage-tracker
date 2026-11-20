@@ -1,5 +1,5 @@
 // State-directory helpers shared by cli.js and gui.js (cli.js runs on import, so it can't export them itself).
-import { writeFile, rename } from 'node:fs/promises';
+import { readFile, stat, writeFile, rename } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 
@@ -15,6 +15,21 @@ export function intervalValue(raw) {
 export function alive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+// A running worker touches worker.json every HEARTBEAT_MS. A lock older than LOCK_STALE_MS is left over from a
+// worker that was killed, even if Windows has since reused its PID for an unrelated process.
+export const HEARTBEAT_MS = 5000;
+export const LOCK_STALE_MS = 30000;
+
+/** The background worker's lock if one is running, else null (missing, unreadable, dead PID or stale heartbeat). */
+export async function runningWorker(dir) {
+  const file = join(dir, 'worker.json');
+  try {
+    const [text, info] = await Promise.all([readFile(file, 'utf8'), stat(file)]);
+    const lock = JSON.parse(text);
+    return alive(lock.pid) && Date.now() - info.mtimeMs < LOCK_STALE_MS ? lock : null;
+  } catch { return null; }
 }
 
 // Saves to the same file are queued, so overlapping calls in one process never share a temp file
