@@ -223,7 +223,6 @@ const svg = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (
 const level = remaining => remaining <= 15 ? 'bad' : remaining <= 40 ? 'warn' : 'ok';
 const clampPct = v => Math.min(100, Math.max(0, v));
 const windowView = w => { const rem = clampPct(w.remainingPercent), used = clampPct(w.usedPercent); return { rem, used, lvl: level(rem) }; };
-const LEVEL_TEXT = { ok: 'Plenty left', warn: 'Running low', bad: 'Almost out' };
 
 const els = {};
 const cards = document.getElementById('cards');
@@ -305,7 +304,11 @@ const fmtDur = s => durParts(s).map(p => p.join('')).join(' ');
 const setDur = (el, secs) => { el.replaceChildren(); for (const [n, u] of durParts(secs)) el.append(String(n), $('small', null, u)); };
 const DATE_FMT = new Intl.DateTimeFormat([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const STAMP_FMT = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+const TIME_FMT = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+const DAY_TIME_FMT = new Intl.DateTimeFormat([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const fmtDate = iso => DATE_FMT.format(new Date(iso));
+// Clock time of a reset: "4:19 PM" today, "Tue 4:19 PM" on another day.
+const fmtResetTime = iso => { const d = new Date(iso); return (d.toDateString() === new Date(nowMs()).toDateString() ? TIME_FMT : DAY_TIME_FMT).format(d); };
 const fmtPct = v => v.toFixed(v % 1 ? 1 : 0);
 // Server and client clocks are the same machine, but anchor to the server's "now" anyway.
 const nowMs = () => data ? Date.parse(data.now) + (Date.now() - fetchedAt) : Date.now();
@@ -328,7 +331,7 @@ function paintHero(e, w, have) {
   e.hint.textContent = `used · ${fmtPct(rem)}% left`;
   if (w.resetsAt) e.reset.replaceChildren('Resets in ', $('b', null, fmtDur(secsUntil(w.resetsAt))));
   else e.reset.textContent = 'Reset not reported';
-  e.status.textContent = LEVEL_TEXT[lvl];
+  e.status.textContent = w.resetsAt ? fmtResetTime(w.resetsAt) : '';
 }
 
 function paintWeekly(e, w, have) {

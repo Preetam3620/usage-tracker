@@ -91,6 +91,8 @@ function peHeaders(pe) {
 export function setGuiSubsystem(pe) {
   pe.writeUInt16LE(2, peHeaders(pe).opt + 68); // Subsystem sits at the same offset in PE32 and PE32+
 }
+/** True if a PE file is marked as a GUI-subsystem program. */
+export const isGuiSubsystem = pe => pe.readUInt16LE(peHeaders(pe).opt + 68) === 2;
 
 /**
  * Replaces every image of every icon group in a PE file (e.g. a copy of node.exe) with the logo, in place: each
