@@ -109,7 +109,8 @@ export function normalizeClaudeUsageText(text, now = new Date()) {
 const execFileAsync = promisify(execFile);
 // Kills a process and all its descendants on Windows, where killing cmd.exe would orphan the node.exe it started.
 const killTree = pid => execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
-const CLAUDE_TIMEOUT_MS = 15000;
+// Claude Code 2.1.3xx builds a usage breakdown from local session history inside /usage, so it can take 10s+ under load.
+export const CLAUDE_TIMEOUT_MS = 45000;
 export class ClaudeProvider {
   constructor(run = execFileAsync, kill = killTree) { this.run = run; this.kill = kill; }
   async read() {
@@ -120,12 +121,16 @@ export class ClaudeProvider {
     // A single command string avoids Node's deprecation warning for shell + args array. On Windows the timeout
     // kills the whole tree itself, since execFile's own timeout would only end the cmd.exe wrapper.
     const pending = windows ? this.run(`"${bin}" -p /usage`, [], { ...options, shell: true }) : this.run(bin, ['-p', '/usage'], { ...options, timeout: CLAUDE_TIMEOUT_MS });
-    const timer = windows && setTimeout(() => { const pid = pending.child?.pid; if (pid) this.kill(pid); }, CLAUDE_TIMEOUT_MS);
+    let timedOut = false;
+    const timer = windows && setTimeout(() => { timedOut = true; const pid = pending.child?.pid; if (pid) this.kill(pid); }, CLAUDE_TIMEOUT_MS);
     let output;
     try {
       ({ stdout: output } = await pending);
     } catch (error) {
-      throw new Error(error.code === 'ENOENT' ? 'Claude CLI not found. Install Claude Code or set CLAUDE_BIN.' : 'Claude /usage command failed. Check that claude is signed in.');
+      // Only the exit code is surfaced; stdout/stderr may hold paths or account details and must not reach snapshots.
+      if (error.code === 'ENOENT') throw new Error('Claude CLI not found. Install Claude Code or set CLAUDE_BIN.');
+      if (timedOut || error.killed) throw new Error(`Claude /usage command timed out after ${CLAUDE_TIMEOUT_MS / 1000}s.`);
+      throw new Error(`Claude /usage command failed${Number.isInteger(error.code) ? ` (exit code ${error.code})` : ''}. Check that claude is signed in.`);
     } finally { clearTimeout(timer); }
     return normalizeClaudeUsageText(String(output));
   }

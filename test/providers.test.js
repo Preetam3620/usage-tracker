@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
-import { CodexProvider, ClaudeProvider, Collector, normalizeCodex, normalizeClaudeUsageText, parseUsageReset } from '../providers.js';
+import { CodexProvider, ClaudeProvider, CLAUDE_TIMEOUT_MS, Collector, normalizeCodex, normalizeClaudeUsageText, parseUsageReset } from '../providers.js';
 import { render } from '../display.js';
 
 const codex = { rateLimits: { primary: { usedPercent: 35, windowDurationMins: 300, resetsAt: 1800000000 }, secondary: { usedPercent: 72, windowDurationMins: 10080, resetsAt: 1800600000 } } };
@@ -79,7 +79,9 @@ test('Claude provider runs the local /usage command and maps process failures to
   const missing = new ClaudeProvider(async () => { throw Object.assign(new Error('spawn secret-path ENOENT'), { code: 'ENOENT' }); });
   await assert.rejects(missing.read(), e => /not found/.test(e.message) && !e.message.includes('secret'));
   const failed = new ClaudeProvider(async () => { throw Object.assign(new Error('stderr dump'), { code: 1 }); });
-  await assert.rejects(failed.read(), e => /failed/.test(e.message) && !e.message.includes('dump'));
+  await assert.rejects(failed.read(), e => /failed \(exit code 1\)/.test(e.message) && !e.message.includes('dump'));
+  const killed = new ClaudeProvider(async () => { throw Object.assign(new Error('stderr dump'), { killed: true, signal: 'SIGTERM' }); });
+  await assert.rejects(killed.read(), e => /timed out after 45s/.test(e.message) && !e.message.includes('dump'));
 });
 test('display labels stale data and missing windows explicitly', () => {
   const text = render({ providers: { codex: { ...normalizeCodex(codex), updatedAt: new Date().toISOString(), error: 'offline' } } }, 10);
@@ -94,7 +96,9 @@ test('Claude timeout on Windows kills the whole process tree', { skip: process.p
   const pending = Object.assign(new Promise((_, reject) => { fail = reject; }), { child: { pid: 4321 } });
   const provider = new ClaudeProvider(() => pending, pid => { killed = pid; fail(Object.assign(new Error('killed'), { code: 1 })); });
   const read = provider.read();
-  t.mock.timers.tick(15000);
-  await assert.rejects(read, /failed/);
+  t.mock.timers.tick(CLAUDE_TIMEOUT_MS - 1);
+  assert.equal(killed, undefined);
+  t.mock.timers.tick(1);
+  await assert.rejects(read, /timed out/);
   assert.equal(killed, 4321);
 });
