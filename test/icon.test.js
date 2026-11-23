@@ -2,7 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
-import { renderLogo, encodePng, replaceExeIcon } from '../icon.mjs';
+import { renderLogo, encodePng, replaceExeIcon, logoIco, ICON_SIZES } from '../icon.mjs';
+
+test('favicon contains independent full-resolution RGBA images for Windows display scales', () => {
+  const ico = logoIco();
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), ICON_SIZES.length);
+  let end = 6 + ICON_SIZES.length * 16;
+  for (let i = 0; i < ICON_SIZES.length; i++) {
+    const e = 6 + i * 16, size = ICON_SIZES[i];
+    assert.equal(ico[e] || 256, size);
+    assert.equal(ico[e + 1] || 256, size);
+    assert.equal(ico.readUInt16LE(e + 6), 32);
+    assert.equal(ico.readUInt32LE(e + 12), end);
+    const image = ico.subarray(end, end + ico.readUInt32LE(e + 8));
+    assert.equal(image.readUInt32BE(16), size);
+    assert.equal(image.readUInt32BE(20), size);
+    const idat = image.indexOf('IDAT');
+    const raw = inflateSync(image.subarray(idat + 4, idat + 4 + image.readUInt32BE(idat - 4)));
+    assert.equal(raw.length, size * (size * 4 + 1));
+    end += image.length;
+  }
+  assert.equal(end, ico.length);
+});
 
 test('logo renders with transparent rounded corners and an opaque tile, and encodes as a valid RGBA PNG', () => {
   const px = renderLogo(32), alpha = (x, y) => px[(y * 32 + x) * 4 + 3];

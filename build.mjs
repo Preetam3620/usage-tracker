@@ -4,20 +4,24 @@ import { copyFile, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { execFileSync, execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import './scripts/generate-icons.mjs';
 import { replaceExeIcon, setGuiSubsystem, isGuiSubsystem } from './icon.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, 'dist');
 const work = join(dist, '.build');
 const exe = join(dist, 'UsageTracker.exe');
-const files = ['package.json', 'providers.js', 'state.js', 'gui.js', 'gui/index.html'];
+const files = ['package.json', 'providers.js', 'state.js', 'gui.js', 'gui/index.html', 'gui/assets/app.ico', 'native/WindowIcon.exe'];
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 
 await rm(work, { recursive: true, force: true });
 await mkdir(work, { recursive: true });
 const assets = { 'manifest.json': join(work, 'manifest.json') };
+const helper = join(work, 'WindowIcon.exe');
+execFileSync(join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+  ['/nologo', '/target:winexe', '/optimize+', `/out:${helper}`, '/reference:System.Management.dll', join(root, 'native', 'WindowIcon.cs')], { stdio: 'inherit' });
 await writeFile(assets['manifest.json'], JSON.stringify({ version: `${version}-${Date.now().toString(36)}`, files }));
-for (const f of files) assets[f] = join(root, f);
+for (const f of files) assets[f] = f === 'native/WindowIcon.exe' ? helper : join(root, f);
 await writeFile(join(work, 'sea-config.json'), JSON.stringify({ main: join(root, 'launcher.cjs'), output: join(work, 'app.blob'), disableExperimentalSEAWarning: true, assets }));
 
 execFileSync(process.execPath, ['--experimental-sea-config', join(work, 'sea-config.json')], { stdio: 'inherit' });

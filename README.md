@@ -20,6 +20,16 @@ node build.mjs           # build dist\UsageTracker.exe (Windows)
 
 The exe runs without Node installed but still needs the `codex` and `claude` CLIs.
 
+Windows builds compile `native/WindowIcon.cs` with the .NET Framework compiler
+included with Windows. The embedded helper sets the browser window's small and
+large icons at its current display DPI, avoiding favicon enlargement in the taskbar.
+It only targets this instance's private browser profile and exits with the tracker.
+
+Icon assets live in `gui/assets/`: `app.ico` and `app-16.png` through `app-256.png`.
+Regenerate them with `node scripts/generate-icons.mjs` (also runs during builds).
+Run `powershell -File scripts/verify-native-icon.ps1` after building to smoke-test
+the packaged app's native icon assignment without querying either provider.
+
 ## Configuration
 
 | | |

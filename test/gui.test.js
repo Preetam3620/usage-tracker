@@ -8,7 +8,10 @@ import { createGuiServer, startGui } from '../gui.js';
 
 const request = (port, method, path, { body, headers = {} } = {}) => new Promise((resolve, reject) => {
   const req = http.request({ host: '127.0.0.1', port, path, method, headers: { host: `127.0.0.1:${port}`, ...headers } }, res => {
-    let out = ''; res.on('data', c => out += c); res.on('end', () => resolve({ status: res.statusCode, body: out }));
+    const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => {
+      const raw = Buffer.concat(chunks);
+      resolve({ status: res.statusCode, body: raw.toString(), raw, headers: res.headers });
+    });
   });
   req.on('error', reject); req.end(body);
 });
@@ -27,6 +30,13 @@ test('GUI server serves the page and snapshot JSON on loopback, and rejects fore
     assert.ok(JSON.parse(api.body).now);
     assert.equal((await get(port, '/api/snapshot', 'evil.example')).status, 403);
     assert.equal((await get(port, '/nope')).status, 404);
+    const icon = await get(port, '/favicon.ico');
+    assert.equal(icon.status, 200);
+    assert.equal(icon.headers['content-type'], 'image/vnd.microsoft.icon');
+    assert.equal(icon.raw.readUInt16LE(2), 1);
+    assert.equal(icon.raw.readUInt16LE(4), 10);
+    assert.deepEqual((await get(port, '/favicon.ico')).raw, icon.raw);
+    assert.equal((await get(port, '/favicon.ico', 'evil.example')).status, 403);
   } finally { server.close(); }
 });
 

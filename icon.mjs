@@ -1,5 +1,5 @@
-// Build-time helper for build.mjs: draws the app logo (the gauge tile from gui/index.html, light palette) as PNGs
-// and swaps it into the icon resources a copy of node.exe already has. No dependencies; nothing here runs in the app.
+// Draws the app logo (the gauge tile from gui/index.html, light palette) for the
+// browser favicon and build-time executable resources. No dependencies.
 import { deflateSync } from 'node:zlib';
 
 const NAVY = [0x07, 0x1b, 0x2b], TEAL = [0x16, 0x7d, 0x8d], CYAN = [0xb9, 0xe4, 0xe8], MIST = [0xee, 0xee, 0xee], WHITE = [255, 255, 255];
@@ -78,6 +78,27 @@ export function encodePng(size, rgba) {
 }
 
 export const logoPng = size => encodePng(size, renderLogo(size));
+
+// Include native sizes for common Windows display scales; render each from the
+// geometry instead of enlarging a tiny favicon for the browser app's taskbar.
+export const ICON_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+export function logoIco() {
+  const images = ICON_SIZES.map(logoPng);
+  const directory = Buffer.alloc(6 + images.length * 16);
+  directory.writeUInt16LE(1, 2);
+  directory.writeUInt16LE(images.length, 4);
+  let offset = directory.length;
+  images.forEach((image, i) => {
+    const entry = 6 + i * 16, size = ICON_SIZES[i];
+    directory[entry] = directory[entry + 1] = size === 256 ? 0 : size;
+    directory.writeUInt16LE(1, entry + 4);
+    directory.writeUInt16LE(32, entry + 6);
+    directory.writeUInt32LE(image.length, entry + 8);
+    directory.writeUInt32LE(offset, entry + 12);
+    offset += image.length;
+  });
+  return Buffer.concat([directory, ...images]);
+}
 
 /** Offsets of a PE file's COFF and optional headers; throws if `pe` isn't a PE image. */
 function peHeaders(pe) {

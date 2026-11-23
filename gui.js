@@ -12,6 +12,7 @@ import { Collector } from './providers.js';
 import { resolveStateDir, intervalValue, alive, saveJson, runningWorker } from './state.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
+let favicon; // Load the same asset used by the native window icon helper.
 
 export function createGuiServer({ getState, page, actions = {} }) {
   let lastSeen = Date.now();
@@ -42,6 +43,10 @@ export function createGuiServer({ getState, page, actions = {} }) {
     if (path === '/api/snapshot') {
       lastSeen = Date.now();
       json(res, 200, { ...getState(), now: new Date().toISOString() });
+    } else if (path === '/favicon.ico') {
+      favicon ??= readFileSync(join(here, 'gui', 'assets', 'app.ico'));
+      res.writeHead(200, { 'content-type': 'image/vnd.microsoft.icon', 'cache-control': 'public, max-age=86400' });
+      res.end(favicon);
     } else if (path === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       res.end(page());
@@ -121,9 +126,11 @@ export async function startGui({ stateDir, pageFile = join(here, 'gui', 'index.h
 
   // One profile per instance: a shared profile would hand a second window to the first browser process and exit at once.
   const profile = join(stateDir, `gui-profile-${process.pid}`);
+  let iconHelper;
   const shutdown = async () => {
     if (stopped) return;
     stopped = true;
+    iconHelper?.kill();
     collector.close();
     server.close(); server.closeAllConnections?.();
     if (open) await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
@@ -150,6 +157,11 @@ export async function startGui({ stateDir, pageFile = join(here, 'gui', 'index.h
     if (!browser) { fallback(); return; }
     // A dedicated profile makes this a separate browser process, so its exit means the window was closed.
     const child = spawn(browser, args, { stdio: 'ignore' });
+    const helperPath = join(here, 'native', 'WindowIcon.exe');
+    if (process.platform === 'win32' && existsSync(helperPath)) {
+      iconHelper = spawn(helperPath, [String(process.pid), profile, join(here, 'gui', 'assets', 'app.ico')], { stdio: 'ignore', windowsHide: true });
+      iconHelper.on('error', () => {}); // favicon remains the fallback if native setup is unavailable
+    }
     child.once('error', fallback);
     if (process.platform !== 'win32') { child.once('exit', () => accept()); return; }
     // On Windows the launched process can exit while the real browser keeps running (observed when started from
