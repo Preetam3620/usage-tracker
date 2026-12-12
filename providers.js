@@ -98,7 +98,7 @@ export function parseUsageReset(text, timeZone, now = new Date()) {
 // Parses the plain-text output of the local `claude -p "/usage"` command.
 export function normalizeClaudeUsageText(text, now = new Date()) {
   const find = label => {
-    const m = new RegExp(`^\\s*${label}:\\s*(\\d+(?:\\.\\d+)?)%\\s*used(?:\\s*·\\s*resets\\s+(.+?)(?:\\s*\\(([^)]+)\\))?)?\\s*$`, 'im').exec(text);
+    const m = new RegExp(`^\\s*${label}:\\s*(\\d+(?:\\.\\d+)?)%\\s*used(?:\\s*·(?!\\s*resets)[^·\\n]+)*(?:\\s*·\\s*resets\\s+(.+?)(?:\\s*\\(([^)]+)\\))?)?\\s*$`, 'im').exec(text);
     return m ? windowData(Number(m[1]), m[2] ? parseUsageReset(m[2], m[3] || Intl.DateTimeFormat().resolvedOptions().timeZone, now) : null) : null;
   };
   const result = { fiveHour: find('Current session'), weekly: find('Current week \\(all models\\)') };
@@ -109,6 +109,7 @@ export function normalizeClaudeUsageText(text, now = new Date()) {
 const execFileAsync = promisify(execFile);
 // Kills a process and all its descendants on Windows, where killing cmd.exe would orphan the node.exe it started.
 const killTree = pid => execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+// --no-session-persistence keeps each poll from saving a session transcript under ~/.claude/projects.
 // Claude Code 2.1.3xx builds a usage breakdown from local session history inside /usage, so it can take 10s+ under load.
 export const CLAUDE_TIMEOUT_MS = 45000;
 export class ClaudeProvider {
@@ -120,7 +121,7 @@ export class ClaudeProvider {
     const options = { windowsHide: true, maxBuffer: 1 << 20 };
     // A single command string avoids Node's deprecation warning for shell + args array. On Windows the timeout
     // kills the whole tree itself, since execFile's own timeout would only end the cmd.exe wrapper.
-    const pending = windows ? this.run(`"${bin}" -p /usage`, [], { ...options, shell: true }) : this.run(bin, ['-p', '/usage'], { ...options, timeout: CLAUDE_TIMEOUT_MS });
+    const pending = windows ? this.run(`"${bin}" -p /usage --no-session-persistence`, [], { ...options, shell: true }) : this.run(bin, ['-p', '/usage', '--no-session-persistence'], { ...options, timeout: CLAUDE_TIMEOUT_MS });
     let timedOut = false;
     const timer = windows && setTimeout(() => { timedOut = true; const pid = pending.child?.pid; if (pid) this.kill(pid); }, CLAUDE_TIMEOUT_MS);
     let output;

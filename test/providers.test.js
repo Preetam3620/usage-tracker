@@ -29,6 +29,13 @@ test('Claude /usage text maps windows, converts zoned reset times, and ignores m
   assert.equal(data.weekly.usedPercent, 67);
   assert.equal(data.weekly.resetsAt, '2026-11-17T13:59:00.000Z');
 });
+test('Claude /usage text tolerates extra elapsed-time segments before the reset', () => {
+  const data = normalizeClaudeUsageText('Current session: 38% used · 4h 21m of 5h · resets Nov 16, 4:19pm (America/Los_Angeles)\nCurrent week (all models): 20% used · day 4 of 7 · resets Nov 17, 6am (America/Los_Angeles)', now);
+  assert.equal(data.fiveHour.usedPercent, 38);
+  assert.equal(data.fiveHour.resetsAt, '2026-11-17T00:19:00.000Z');
+  assert.equal(data.weekly.usedPercent, 20);
+  assert.equal(data.weekly.resetsAt, '2026-11-17T14:00:00.000Z');
+});
 test('Claude /usage text keeps absent windows null, handles DST and year rollover, and rejects unknown output', () => {
   const only = normalizeClaudeUsageText('Current session: 0% used', now);
   assert.equal(only.fiveHour.remainingPercent, 100);
@@ -75,7 +82,7 @@ test('Claude provider runs the local /usage command and maps process failures to
   let command;
   const ok = new ClaudeProvider(async (bin, a) => { command = [bin, ...a].join(' '); return { stdout: usageText }; });
   assert.equal((await ok.read()).fiveHour.usedPercent, 2);
-  assert.match(command, /claude"? -p \/usage$/);
+  assert.match(command, /claude"? -p \/usage --no-session-persistence$/);
   const missing = new ClaudeProvider(async () => { throw Object.assign(new Error('spawn secret-path ENOENT'), { code: 'ENOENT' }); });
   await assert.rejects(missing.read(), e => /not found/.test(e.message) && !e.message.includes('secret'));
   const failed = new ClaudeProvider(async () => { throw Object.assign(new Error('stderr dump'), { code: 1 }); });
